@@ -40,21 +40,25 @@ function extractThumbdata(html) {
   }
   return null;
 }
-function pickSecondRowEntry(thumbs) {
+/**
+ * Picks the first valid entry from thumbs (after filtering placeholder rows),
+ * skipping any 1-based positions present in skipSet.
+ */
+function pickFirstValidEntry(thumbs, skipSet) {
   if (!thumbs || !thumbs.length) return null;
-  var second = thumbs[1];
-  if (second && second.username) {
-    return {
-      username: String(second.username).trim(),
-      chatid: second.chatid != null ? String(second.chatid).trim() : "",
-    };
+  var filtered = thumbs;
+  if (filtered.length && (filtered[0].userid === "1000000" || filtered[0].userid === "999999")) {
+    filtered = filtered.slice(1);
   }
-  var first = thumbs[0];
-  if (first && first.username) {
-    return {
-      username: String(first.username).trim(),
-      chatid: first.chatid != null ? String(first.chatid).trim() : "",
-    };
+  for (var i = 0; i < filtered.length; i++) {
+    if (skipSet && skipSet.has(i + 1)) continue; // skip 1-based position
+    var entry = filtered[i];
+    if (entry && entry.username) {
+      return {
+        username: String(entry.username).trim(),
+        chatid: entry.chatid != null ? String(entry.chatid).trim() : "",
+      };
+    }
   }
   return null;
 }
@@ -154,14 +158,18 @@ export type MessageAutomationScriptResult =
 
 /**
  * Console script for https://proxy.hidester.one — each round: GET browse HTML,
- * read `var hased = '…'` → `ufmcode=`, read `thumbdata` → 2nd-row `to=`, POST
- * messenger (same `msg=` as template), wait `intervalMs`, repeat.
+ * read `var hased = '…'` → `ufmcode=`, read `thumbdata` → first-row `to=`
+ * (skipping any 1-based positions in skipPositions), POST messenger
+ * (same `msg=` as template), wait `intervalMs`, repeat.
  * Set `window.__stopMsgAutoLoop = true` to stop between rounds.
  */
 export function generateMessageAutomationScript(
   browseCurl: string,
   messengerCurl: string,
   intervalMs: number,
+  skipPositions: number[] = [],
+  skipContacted = false,
+  skipPremium = false,
 ): MessageAutomationScriptResult {
   const b = parseCurl(browseCurl.trim())
   if (!b) return { ok: false, error: 'Could not parse browse curl.' }
@@ -194,9 +202,12 @@ export function generateMessageAutomationScript(
 
   const interval = Math.max(1_000, Math.min(86_400_000, Math.floor(intervalMs)))
 
-  const script = `// Hidester — browse → hased→ufmcode + 2nd-row to= → messenger POST → repeat
+  const skipSet = skipPositions.filter(n => Number.isInteger(n) && n >= 1)
+
+  const script = `// Hidester — browse → hased→ufmcode + first-row to= → messenger POST → repeat
 // Paste on a tab whose origin is ${HIDESTER_ORIGIN} (logged in).
-// Each round: GET browse HTML → read hased token for ufmcode= → read thumbdata for to= (2nd row).
+// Each round: GET browse HTML → read hased token for ufmcode= → read thumbdata → pick first user not in SKIP_POSITIONS.
+// SKIP_POSITIONS: 1-based positions to skip (e.g. [1,2,6] skips positions 1, 2, 6 in the filtered thumbdata list).
 // If you see "SKIP: no hased" the browse response had no token — use the same browse.php XHR curl you see in Network.
 // Messenger __cpo matches browse curl when browse had __cpo.
 // Stop: set window.__stopMsgAutoLoop = true (checked after each wait).
@@ -205,6 +216,9 @@ export function generateMessageAutomationScript(
 ${THUMBDATA_RUNTIME}
 void (async () => {
   const INTERVAL_MS = ${interval};
+  const SKIP_POSITIONS = new Set(${JSON.stringify(skipSet)}); // 1-based positions to skip
+  const SKIP_CONTACTED = ${skipContacted};
+  const SKIP_PREMIUM = ${skipPremium};
   const browseUrl = ${JSON.stringify(browseUrl)};
   const browseHeaders = ${headersBrowseJson};
   const msgUrl = ${JSON.stringify(msgUrl)};
@@ -213,6 +227,26 @@ void (async () => {
   const cpoParam = ${JSON.stringify(cpo)};
 
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function profileCheck(username, cpo) {
+    if (!SKIP_CONTACTED && !SKIP_PREMIUM) return { contacted: false, premium: false };
+    var url = ${JSON.stringify(HIDESTER_ORIGIN)} + "/" + encodeURIComponent(username) + "?=" + Date.now() + "&__cpo=" + encodeURIComponent(cpo);
+    try {
+      var r = await fetch(url, {
+        method: "POST",
+        credentials: "include",
+        headers: { "accept": "*/*", "ajaxy": "true", "content-length": "0", "x-requested-with": "XMLHttpRequest", "origin": ${JSON.stringify(HIDESTER_ORIGIN)} },
+      });
+      var html = await r.text();
+      var contacted = false, premium = false;
+      if (SKIP_CONTACTED) {
+        var cm = html.match(/\\bconversation\\s*:\\s*\\[/);
+        if (cm) { var ci = cm.index + cm[0].length; while (ci < html.length && /\\s/.test(html[ci])) ci++; contacted = html[ci] === "{"; }
+      }
+      if (SKIP_PREMIUM) { premium = html.indexOf("('#popular').show()") !== -1; }
+      return { contacted, premium };
+    } catch(e) { console.warn("Profile check error for", username, e); return { contacted: false, premium: false }; }
+  }
 
   function refererForUser(username) {
     return (
@@ -256,7 +290,27 @@ void (async () => {
       if (!br.ok) console.warn("Browse HTTP", br.status, html.slice(0, 120));
       const token = extractHasedToken(html);
       const td = extractThumbdata(html);
-      const entry = td ? pickSecondRowEntry(td.thumbs) : null;
+      let entry = null;
+      if (td && td.thumbs) {
+        let cands = td.thumbs;
+        if (cands.length && (cands[0].userid === "1000000" || cands[0].userid === "999999")) {
+          cands = cands.slice(1);
+        }
+        for (let pi = 0; pi < cands.length; pi++) {
+          if (SKIP_POSITIONS.has(pi + 1)) continue;
+          const cand = cands[pi];
+          if (!cand || !cand.username) continue;
+          const candName = String(cand.username).trim();
+          if (!candName) continue;
+          if (SKIP_CONTACTED || SKIP_PREMIUM) {
+            const chk = await profileCheck(candName, cpoParam);
+            if (chk.contacted) { console.log("SKIP (already contacted):", candName); continue; }
+            if (chk.premium) { console.log("SKIP (premium/popular):", candName); continue; }
+          }
+          entry = { username: candName, chatid: cand.chatid != null ? String(cand.chatid).trim() : "" };
+          break;
+        }
+      }
       const user = entry ? entry.username : null;
       const chatid = entry && entry.chatid ? entry.chatid : "";
       if (!user) {

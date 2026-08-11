@@ -91,12 +91,15 @@ export type ProxyScriptResult =
 
 /**
  * 1) GET browse (your curl) → `thumbdata` → send **interest** to every profile row
- * (after skipping placeholder), **200 ms** between requests. Paste in Console on
- * `https://proxy.hidester.one`.
+ * (after skipping placeholder and any 1-based positions in skipPositions),
+ * **200 ms** between requests. Paste in Console on `https://proxy.hidester.one`.
  */
 export function generateInterestLoopFromBrowseCurl(
   browseCurl: string,
   delayMs = 200,
+  skipPositions: number[] = [],
+  skipContacted = false,
+  skipPremium = false,
 ): ProxyScriptResult {
   const b = parseCurl(browseCurl.trim())
   if (!b) return { ok: false, error: 'Could not parse browse curl.' }
@@ -125,9 +128,11 @@ export function generateInterestLoopFromBrowseCurl(
     .split('\n')
     .join('\n  ')
   const pause = Math.max(0, Math.min(60_000, Math.floor(delayMs)))
+  const skipSet = skipPositions.filter(n => Number.isInteger(n) && n >= 1)
 
   const script = `// Hidester — GET browse → interest for each profile (${pause} ms between)
 // Paste on https://proxy.hidester.one (Console). ${HIDESTER_ORIGIN}
+// SKIP_POSITIONS: 1-based positions to skip in the filtered thumbdata list.
 
 ${THUMB_EXTRACT}
 void (async () => {
@@ -135,8 +140,31 @@ void (async () => {
   const browseHeaders = ${headersBrowseJson};
   const msgUrl = ${JSON.stringify(msgUrl)};
   const cpoParam = ${JSON.stringify(cpo)};
+  const SKIP_POSITIONS = new Set(${JSON.stringify(skipSet)}); // 1-based positions to skip
+  const SKIP_CONTACTED = ${skipContacted};
+  const SKIP_PREMIUM = ${skipPremium};
 
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function profileCheck(username, cpo) {
+    if (!SKIP_CONTACTED && !SKIP_PREMIUM) return { contacted: false, premium: false };
+    var url = ${JSON.stringify(HIDESTER_ORIGIN)} + "/" + encodeURIComponent(username) + "?=" + Date.now() + "&__cpo=" + encodeURIComponent(cpo);
+    try {
+      var r = await fetch(url, {
+        method: "POST",
+        credentials: "include",
+        headers: { "accept": "*/*", "ajaxy": "true", "content-length": "0", "x-requested-with": "XMLHttpRequest", "origin": ${JSON.stringify(HIDESTER_ORIGIN)} },
+      });
+      var html = await r.text();
+      var contacted = false, premium = false;
+      if (SKIP_CONTACTED) {
+        var cm = html.match(/\\bconversation\\s*:\\s*\\[/);
+        if (cm) { var ci = cm.index + cm[0].length; while (ci < html.length && /\\s/.test(html[ci])) ci++; contacted = html[ci] === "{"; }
+      }
+      if (SKIP_PREMIUM) { premium = html.indexOf("('#popular').show()") !== -1; }
+      return { contacted, premium };
+    } catch(e) { console.warn("Profile check error for", username, e); return { contacted: false, premium: false }; }
+  }
 
   const resBrowse = await fetch(browseUrl, {
     method: "GET",
@@ -147,15 +175,21 @@ void (async () => {
   if (!resBrowse.ok) console.warn("Browse HTTP", resBrowse.status, html.slice(0, 200));
 
   const td = extractThumbdata(html);
-  const rows = filterThumbsForSend(td ? td.thumbs : null);
+  const allRows = filterThumbsForSend(td ? td.thumbs : null);
+  const rows = allRows.filter((_, i) => !SKIP_POSITIONS.has(i + 1));
   if (!rows.length) {
-    console.warn("No rows to message after filtering.");
+    console.warn("No rows to send interest after filtering" + (SKIP_POSITIONS.size ? " (skip positions: " + [...SKIP_POSITIONS].join(", ") + ")" : "") + ".");
     return;
   }
 
   for (const row of rows) {
     const name = (row.username && String(row.username).trim()) || "";
     if (!name) continue;
+    if (SKIP_CONTACTED || SKIP_PREMIUM) {
+      const chk = await profileCheck(name, cpoParam);
+      if (chk.contacted) { console.log("SKIP (already contacted):", name); continue; }
+      if (chk.premium) { console.log("SKIP (premium/popular):", name); continue; }
+    }
     const body = "to=" + encodeURIComponent(name) + "&type=interest&sip=1";
     const res = await fetch(msgUrl, {
       method: "POST",
@@ -187,17 +221,23 @@ void (async () => {
 export const DEFAULT_MESSAGE_INTERVAL_MS = 10 * 60 * 1000 + 2 * 1000
 
 /**
- * 2) Same browse curl + built-in message body — `hased` → `ufmcode`, 2nd row `to=`,
- * wait **10 min 2 s** between rounds. Reuses the message route logic.
+ * 2) Same browse curl + built-in message body — `hased` → `ufmcode`, first-row `to=`
+ * (skipping any 1-based positions in skipPositions), wait **10 min 2 s** between rounds.
  */
 export function generateMessageLoopFromBrowseCurl(
   browseCurl: string,
   intervalMs = DEFAULT_MESSAGE_INTERVAL_MS,
+  skipPositions: number[] = [],
+  skipContacted = false,
+  skipPremium = false,
 ): ProxyScriptResult {
   const msgCurl = defaultMessageMessengerCurlTemplate('Liya149')
   return generateMessageAutomationScript(
     browseCurl.trim(),
     msgCurl,
     intervalMs,
+    skipPositions,
+    skipContacted,
+    skipPremium,
   )
 }

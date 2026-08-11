@@ -49,12 +49,75 @@ export function defaultMessengerCurlTemplate(username: string): string {
  * Default **message** POST (type=message) for generated Hidester console scripts. Edit
  * here to change the copy users send when you only paste a browse curl on the site.
  */
-export const DEFAULT_LOOK_MESSAGE = `Hey 😊
-I came across your profile and thought I'd reach out.
-I'm currently in Dubai, working in IT for a healthcare company.
-How's your week been?
 
-By the way, if you're more comfortable on WhatsApp: +971521006535`
+
+
+export const DEFAULT_LOOK_MESSAGE = `Not gonna lie, I've been typing and deleting this message for the last 10 minutes 😂
+
+
+
+I was gonna just say hi, but then I started overthinking it. I don't really have a smooth pickup line, and honestly I'd rather just be real with you.
+
+
+
+So… hi. I wanted to talk to you.`;
+
+
+
+export const DEFAULT_LOOK_MESSAGE_3 = `Hey 😊
+
+I spent 10 minutes thinking of something clever...
+
+Then I realized saying "Hi" is probably less embarrassing. 😅
+
+So... hi! 👋`;
+
+
+export const DEFAULT_LOOK_MESSAGE_4 = `Hey 😊
+
+I think my phone has a problem...
+
+It doesn't have your name in it yet. 😄📱`;
+
+
+
+export const DEFAULT_LOOK_MESSAGE_6 = `Hey 😊
+
+Okay, serious question...
+
+If we grabbed coffee, who do you think would talk more? ☕😄`;
+
+
+
+
+export const DEFAULT_LOOK_MESSAGE_2 = `Hey 😊
+
+It took me almost 10 minutes to think of a pickup line... 😅
+
+Then I remembered something my grandmother used to tell me in her fairy tales...
+
+She said angels only live in heaven... 😇❤️
+
+So now I'm wondering... what are you doing here? 😄✨
+
+Hope that made you smile. 😊`;
+
+
+export const DEFAULT_LOOK_MESSAGE_OLD = `Hi 😊
+
+I spent way too much time wondering which pickup line would impress you the most. 😄
+
+Then I realized the best first impression is probably just being myself.
+
+So... I'm Adi from Abu Dhabi, working in Health Care.
+
+I'd love the chance to get to know you.
+
+Hope you're having a wonderful day! 😊
+
+And if you happen to prefer chatting on WhatsApp, my number is +971521006535.`;
+
+
 
 export function defaultMessageMessengerCurlTemplate(username: string): string {
   const mu = hidesterMessengerUrl()
