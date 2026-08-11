@@ -54,6 +54,12 @@ export function parseCurl(input: string): ParsedCurl | null {
   i += 4
   while (i < s.length && /\s/.test(s[i])) i++
 
+  // Support both `curl 'url'` and `curl --url 'url'`
+  if (s.slice(i, i + 5) === '--url') {
+    i += 5
+    while (i < s.length && /\s/.test(s[i])) i++
+  }
+
   const urlRead = readQuotedString(s, i)
   if (!urlRead) return null
   const [url, afterUrl] = urlRead
